@@ -1,0 +1,108 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>回声 · WeChat Recap</title>
+<style>
+*{box-sizing:border-box}body{background:#eff3ee;color:#123c32;font:16px/1.6 system-ui;margin:0 auto;padding:4vw;max-width:1000px}
+header,nav,.line{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header,.line{justify-content:space-between}
+button,input,select{border:0;padding:10px 15px;font:inherit;border-radius:14px;background:white;color:inherit;max-width:100%}
+button,select{cursor:pointer}button:first-child,button:hover{background:#124c3e;color:white}
+section,article{padding:clamp(18px,4vw,38px);border-radius:26px;background:white;margin-top:16px;overflow-wrap:anywhere}
+section{background:radial-gradient(circle at 92% 0,#42765a,transparent 50%),#103e35;color:#fff}
+h1{font-size:clamp(32px,6vw,60px);margin:10px 0;line-height:1.2}strong{color:#c1fa90;font-size:1.3em}
+small{letter-spacing:.08em;opacity:.8}h3{margin:0 0 14px}main{display:grid;grid-template-columns:1fr 1fr;gap:0 16px}
+.chart{display:flex;height:100px;align-items:end;gap:1%;margin:20px 0 4px}.chart i{flex:1;background:#a9d4bd;border-radius:6px}.chart i.hot{background:#157556}
+.line{margin:6px 0;font-variant-numeric:tabular-nums}.line span{max-width:75%}
+@media(max-width:640px){main{display:block}header{margin:14px 0}button{font-size:14px}}
+@media print{header,nav,#status{display:none}section,article{break-inside:avoid;print-color-adjust:exact}}
+</style>
+<header><b>◉　回声　/　WeChat Recap</b><nav><button id="open">导入微信记录</button><button id="demo">体验示例</button><button id="save">保存匿名报告 ↓</button></nav></header>
+<input type="file" hidden id="file" accept=".json,.jsonl,.ndjson">
+<p id="status" role="status"></p>
+<nav id="filters"><input aria-label="开始日期" type="date" id="from">至<input aria-label="结束日期" type="date" id="to"><select aria-label="成员" id="who"></select><label><input type="checkbox" id="private">本机显示昵称和热词</label></nav>
+<div id="report"></div>
+<footer><p>仅本机处理 · 北京时间 · 支持 WeFlow 导出的 ChatLab JSON 和逐行消息 JSONL</p></footer>
+<script>
+const $=id=>document.getElementById(id)
+const escapeHTML=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+const rank=m=>[...m].sort((a,b)=>b[1]-a[1])
+function parse(raw){
+ let data
+ try{data=JSON.parse(raw.trim())}
+ catch{data=raw.trim().split(/\r?\n/).filter(x=>x.trim()).map(x=>JSON.parse(x))}
+ const entries=Array.isArray(data)?data:data.messages??[data]
+ const names=new Map(),rows=[],seen=new Set()
+ let skipped=0
+ for(const m of data.members||[]) names.set(String(m.platformId),m.groupNickname||m.accountName)
+ for(const m of entries){
+  if(!m || m._type==='header'||m._type==='member')continue
+  const id=String(m.sender??'').trim(),t=Number(m.timestamp)
+  const d=new Date((t<1e11?t*1000:t)+8*3600000)
+  if(!id||id==='SYSTEM'||!(t>0)||isNaN(+d)||(m.platformMessageId&&seen.has(m.platformMessageId))){skipped++;continue}
+  if(m.platformMessageId)seen.add(m.platformMessageId)
+  if(!names.get(id))names.set(id,m.groupNickname||m.accountName)
+  rows.push({id,date:d.toISOString().slice(0,10),hour:d.getUTCHours(),text:Number(m.type??0)===0?String(m.content??''):''})
+ }
+ if(!rows.length)throw Error('empty')
+ const people=new Map()
+ for(const {id} of rows)if(!people.has(id))people.set(id,{alias:'群友 '+(people.size+1),name:names.get(id)})
+ return {rows,people,skipped}
+}
+function render(data,start,end,person,local){
+ const label=id=>escapeHTML((local&&data.people.get(id).name)||data.people.get(id).alias)
+ const hours=Array(24).fill(0),days=new Map(),users=new Map(),words=new Map()
+ const add=(m,k)=>m.set(k,(m.get(k)||0)+1)
+ const segment=local&&new Intl.Segmenter('zh',{granularity:'word'})
+ let total=0
+ for(const r of data.rows){
+  if(r.date<start||r.date>end||(person&&r.id!==person))continue
+  total++;hours[r.hour]++;add(days,r.date);add(users,r.id)
+  if(local)for(const w of segment.segment(r.text))if(w.isWordLike&&w.segment.length>=2)add(words,w.segment)
+ }
+ if(!total)return '<article>这个区间没有消息，请调整日期或成员。</article>'
+ const peak=Math.max(...hours),hour=hours.indexOf(peak),top=rank(days)[0]
+ const lines=(m,fn)=>rank(m).slice(0,5).map(([k,v])=>'<div class="line"><span>'+fn(k)+'</span><b>'+v.toLocaleString()+'</b></div>').join('')
+ return '<section><small>'+start+'　—　'+end+'　/　'+(person?label(person):'群聊回顾')+'</small><h1>'+days.size+' 天，留下了<br><strong>'+total.toLocaleString()+'</strong> 条消息。</h1>'+users.size+' 人发言 · 最热闹的那天是 '+top[0]+'，共 '+top[1]+' 条。</section>'+
+ '<main><article><h3>聊天节奏</h3>'+hour+' 点这一小时最活跃，共 '+peak+' 条<div class="chart">'+hours.map((n,i)=>'<i title="'+i+' 时 · '+n+' 条" class="'+(n===peak?'hot':'')+'" style="height:'+Math.max(2,n*100/peak)+'%"></i>').join('')+'</div><div class="line"><small>00</small><small>06</small><small>12</small><small>18</small><small>23</small></div></article>'+
+ '<article><h3>'+(person?'最活跃的日子':'发言最多的群友')+'</h3>'+(person?lines(days,escapeHTML):lines(users,label))+'</article></main>'+
+ (local?'<article><h3>常聊的词 · 仅本机</h3>'+(lines(words,escapeHTML)||'暂无可统计的文本')+'</article>':'')
+}
+let data,ids,example
+function show(){
+ const person=ids[$('who').selectedIndex-1]
+ const local=$('private').checked
+ ids.forEach((id,i)=>{const p=data.people.get(id);$('who').options[i+1].text=(local&&p.name)||p.alias})
+ $('report').innerHTML=render(data,$('from').value||'0000-01-01',$('to').value||'9999-12-31',person,local)
+}
+function load(raw,sample=false){
+ data=parse(raw);example=sample
+ ids=[...data.people.keys()]
+ $('private').checked=false
+ $('who').replaceChildren(new Option('全部成员',''))
+ ids.forEach((id,i)=>$('who').add(new Option(data.people.get(id).alias,String(i))))
+ let lo='9999',hi=''
+ for(const r of data.rows){if(r.date<lo)lo=r.date;if(r.date>hi)hi=r.date}
+ $('from').value=lo;$('to').value=hi
+ $('status').textContent=(sample?'示例数据':'导入完成')+' · '+data.rows.length+' 条有效消息 · 跳过 '+data.skipped+' 条系统、重复或无效记录'
+ show()
+}
+$('filters').onchange=show
+$('open').onclick=()=>$('file').click()
+$('file').onchange=async e=>{
+ const file=e.target.files[0];if(!file)return
+ e.target.value=''
+ try{load(await file.text())}catch{$('status').textContent='导入失败，仍显示上一份数据。请检查文件是否为 UTF-8 ChatLab 消息记录。'}
+}
+$('save').onclick=()=>{
+ const html=render(data,$('from').value||'0000-01-01',$('to').value||'9999-12-31',ids[$('who').selectedIndex-1],false)
+ if(!html.startsWith('<section>'))return alert('没有可导出的消息')
+ const a=document.createElement('a')
+ a.href=URL.createObjectURL(new Blob(['<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>回声</title>',document.querySelector('style').outerHTML,example?'示例数据':'回声 · 北京时间',html],{type:'text/html'}))
+ a.download='WeChatRecap-report.html';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+}
+$('demo').onclick=()=>load(JSON.stringify(Array.from({length:1368},(_,i)=>({
+ sender:String(i%13%5),accountName:['阿梨','云朵','小满','阿澈','小舟'][i%13%5],
+ timestamp:1767196800+(i%31)*86400+(i%3?18+i%5:i%24)*3600+i,content:['周末一起爬山','咖啡喝完了','今晚打球吗','周末见'][i%4]
+}))),true)
+$('demo').click()
+</script></html>
