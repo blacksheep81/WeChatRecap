@@ -19,3 +19,9 @@ timestamp 使用 Unix 秒或毫秒。按 platformMessageId 去重，忽略 SYSTE
 ## 开发
 
 Node 22 下运行 node test.cjs。测试使用合成数据。灵感来自 [GroupRecap](https://github.com/ZiHuixi/GroupRecap)，按 [ChatLab](https://github.com/chatlab-dev/chatlab) 数据约定独立实现。只读导出文件，不连接微信客户端，不解析加密数据库。
+
+## 互动与荣誉榜
+
+- 引用互动按 replyToMessageId 匹配区间内的 platformMessageId，排除自引，个人页只统计发出的引用。没有引用字段时不根据相邻发言猜测关系。
+- 开场王按每天第一条有效发言统计，夜猫子按北京时间 00:00 至 04:59 发言量统计。并列时展示先记录的候选人。
+- 本机 Emoji 榜按文本中的 Unicode 图形表情字素计数，不读取微信贴图。分享版保留代号与引用次数，不包含 Emoji 和热词。

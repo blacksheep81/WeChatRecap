@@ -41,7 +41,7 @@ function parse(raw){
   if(!id||id==='SYSTEM'||!(t>0)||isNaN(+d)||(m.platformMessageId&&seen.has(m.platformMessageId))){skipped++;continue}
   if(m.platformMessageId)seen.add(m.platformMessageId)
   if(!names.get(id))names.set(id,m.groupNickname||m.accountName)
-  rows.push({id,date:d.toISOString().slice(0,10),hour:d.getUTCHours(),text:Number(m.type??0)===0?String(m.content??''):''})
+  rows.push({id,time:+d,mid:String(m.platformMessageId??""),reply:String(m.replyToMessageId??""),date:d.toISOString().slice(0,10),hour:d.getUTCHours(),text:Number(m.type??0)===0?String(m.content??''):''})
  }
  if(!rows.length)throw Error('empty')
  const people=new Map()
@@ -50,6 +50,9 @@ function parse(raw){
 }
 function render(data,start,end,person,local){
  const label=id=>escapeHTML((local&&data.people.get(id).name)||data.people.get(id).alias)
+ const refs=new Map(),pairs=new Map(),emoji=new Map(),night=new Map(),first=new Map(),openers=new Map()
+ for(const r of data.rows)if(r.mid&&r.date>=start&&r.date<=end)refs.set(r.mid,r.id)
+ const graphemes=new Intl.Segmenter('zh',{granularity:'grapheme'})
  const hours=Array(24).fill(0),days=new Map(),users=new Map(),words=new Map()
  const add=(m,k)=>m.set(k,(m.get(k)||0)+1)
  const segment=local&&new Intl.Segmenter('zh',{granularity:'word'})
@@ -57,15 +60,28 @@ function render(data,start,end,person,local){
  for(const r of data.rows){
   if(r.date<start||r.date>end||(person&&r.id!==person))continue
   total++;hours[r.hour]++;add(days,r.date);add(users,r.id)
+  const target=refs.get(r.reply)
+  if(target&&target!==r.id)add(pairs,JSON.stringify([r.id,target]))
+  if(r.hour<5)add(night,r.id)
+  if(!first.has(r.date)||first.get(r.date).time>r.time)first.set(r.date,r)
+  if(local&&/\p{Extended_Pictographic}/u.test(r.text)){
+   for(const g of graphemes.segment(r.text))if(/\p{Extended_Pictographic}/u.test(g.segment))add(emoji,g.segment)
+  }
   if(local)for(const w of segment.segment(r.text))if(w.isWordLike&&w.segment.length>=2)add(words,w.segment)
  }
  if(!total)return '<article>这个区间没有消息，请调整日期或成员。</article>'
- const peak=Math.max(...hours),hour=hours.indexOf(peak),top=rank(days)[0]
+ for(const r of first.values())add(openers,r.id)
  const lines=(m,fn)=>rank(m).slice(0,5).map(([k,v])=>'<div class="line"><span>'+fn(k)+'</span><b>'+v.toLocaleString()+'</b></div>').join('')
+ const award=(title,map,unit)=>map.size?'<p>'+title+' · '+label(rank(map)[0][0])+'　'+rank(map)[0][1]+unit+'</p>':''
+ const extras=(!person?'<article><h3>群聊荣誉榜</h3>'+award('开场王',openers,' 天最先发言')+award('夜猫子',night,' 条凌晨消息')+'</article>':'')+
+ '<article><h3>引用互动</h3><small>发言者 → 被引用者 · 区间内引用次数</small>'+
+ (lines(pairs,key=>JSON.parse(key).map(label).join(' → '))||'<p>没有可匹配的跨成员引用记录</p>')+'</article>'+
+ (local?'<article><h3>常用 Emoji · 仅本机</h3>'+(lines(emoji,escapeHTML)||'暂无表情')+'</article>':'')
+ const peak=Math.max(...hours),hour=hours.indexOf(peak),top=rank(days)[0]
  return '<section><small>'+start+'　—　'+end+'　/　'+(person?label(person):'群聊回顾')+'</small><h1>'+days.size+' 天，留下了<br><strong>'+total.toLocaleString()+'</strong> 条消息。</h1>'+users.size+' 人发言 · 最热闹的那天是 '+top[0]+'，共 '+top[1]+' 条。</section>'+
  '<main><article><h3>聊天节奏</h3>'+hour+' 点这一小时最活跃，共 '+peak+' 条<div class="chart">'+hours.map((n,i)=>'<i title="'+i+' 时 · '+n+' 条" class="'+(n===peak?'hot':'')+'" style="height:'+Math.max(2,n*100/peak)+'%"></i>').join('')+'</div><div class="line"><small>00</small><small>06</small><small>12</small><small>18</small><small>23</small></div></article>'+
  '<article><h3>'+(person?'最活跃的日子':'发言最多的群友')+'</h3>'+(person?lines(days,escapeHTML):lines(users,label))+'</article></main>'+
- (local?'<article><h3>常聊的词 · 仅本机</h3>'+(lines(words,escapeHTML)||'暂无可统计的文本')+'</article>':'')
+ extras+(local?'<article><h3>常聊的词 · 仅本机</h3>'+(lines(words,escapeHTML)||'暂无可统计的文本')+'</article>':'')
 }
 let data,ids,example
 function show(){
@@ -102,7 +118,8 @@ $('save').onclick=()=>{
 }
 $('demo').onclick=()=>load(JSON.stringify(Array.from({length:1368},(_,i)=>({
  sender:String(i%13%5),accountName:['阿梨','云朵','小满','阿澈','小舟'][i%13%5],
- timestamp:1767196800+(i%31)*86400+(i%3?18+i%5:i%24)*3600+i,content:['周末一起爬山','咖啡喝完了','今晚打球吗','周末见'][i%4]
+ platformMessageId:String(i+1),replyToMessageId:i%3===1?String(i):null,
+ timestamp:1767196800+(i%31)*86400+(i%3?18+i%5:i%24)*3600+i,content:['周末一起爬山🥾','咖啡喝完了','今晚打球吗🏀','周末见🙌'][i%4]
 }))),true)
 $('demo').click()
 </script></html>
